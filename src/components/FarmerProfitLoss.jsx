@@ -290,38 +290,251 @@ function FarmerProfitLoss({ currentUser, onEdit, onDelete }) {
     ];
   }, [totalRevenue, totalTapperShare, grossIncome, totalExpenses, netProfit]);
 
-  // Export P&L Report CSV
+  // Export Full P&L Report CSV (Summary + Monthly Breakdown + All Sales Bills + All Plot Expenses)
   const handleExportPnL = () => {
+    const plotNameMap = new Map();
+    plots.forEach(p => {
+      if (p.plot_id) plotNameMap.set(p.plot_id, p.plot_name);
+      if (p.id) plotNameMap.set(p.id, p.plot_name);
+    });
+
+    const selectedPlotObj = selectedPlotId === 'all'
+      ? null
+      : plots.find(p => p.plot_id === selectedPlotId || p.id === selectedPlotId);
+    const selectedPlotLabel = selectedPlotObj ? selectedPlotObj.plot_name : 'ทุกแปลงสวน (รวมทั้งหมด)';
+
+    const resolvePlotName = (record) => {
+      if (record.plot_name) return record.plot_name;
+      if (record.plot_id && plotNameMap.has(record.plot_id)) return plotNameMap.get(record.plot_id);
+      if (plots.length === 1) return plots[0].plot_name;
+      return '-';
+    };
+
+    const escapeCsvCell = (val) => {
+      const str = String(val ?? '').replace(/\r?\n/g, ' ').replace(/"/g, '""');
+      return `"${str}"`;
+    };
+
+    // Sort sales bills & expenses by date descending (matching dashboard order)
+    const sortedSales = [...transactions].sort((a, b) =>
+      String(b.date || '').localeCompare(String(a.date || ''))
+    );
+    const sortedExpenses = [...expenses].sort((a, b) =>
+      String(b.expense_date || '').localeCompare(String(a.expense_date || ''))
+    );
+
+    // Build Monthly Summary map
+    const monthlyMap = new Map();
+    const ensureMonth = (ym) => {
+      if (!monthlyMap.has(ym)) {
+        monthlyMap.set(ym, {
+          month: ym,
+          rounds: 0,
+          rawWeight: 0,
+          dryWeight: 0,
+          revenue: 0,
+          tapperShare: 0,
+          grossIncome: 0,
+          expenses: 0
+        });
+      }
+      return monthlyMap.get(ym);
+    };
+
+    sortedSales.forEach(t => {
+      const ym = t.date ? String(t.date).substring(0, 7) : 'ไม่ระบุเดือน';
+      const entry = ensureMonth(ym);
+      const amt = parseFloat(t.total_amount) || parseFloat(t.total_amount_thb) || 0;
+      const tapper = parseFloat(t.owner_share_percentage) === 100 ? 0 : (parseFloat(t.tapper_share_amount) || 0);
+      entry.rounds += 1;
+      entry.rawWeight += parseFloat(t.raw_weight_kg) || 0;
+      entry.dryWeight += parseFloat(t.dry_weight_kg) || 0;
+      entry.revenue += amt;
+      entry.tapperShare += tapper;
+      entry.grossIncome += (amt - tapper);
+    });
+
+    sortedExpenses.forEach(e => {
+      const ym = e.expense_date ? String(e.expense_date).substring(0, 7) : 'ไม่ระบุเดือน';
+      const entry = ensureMonth(ym);
+      entry.expenses += parseFloat(e.amount) || 0;
+    });
+
+    const monthlyRows = Array.from(monthlyMap.values()).sort((a, b) =>
+      a.month.localeCompare(b.month)
+    );
+
     const rows = [
-      ['รายงานสรุปกำไร-ขาดทุนของสวนยาง (Farmer P&L Summary)', `ช่วงเวลา: ${dateRange.label}`],
-      ['วันที่พิมพ์', new Date().toLocaleString('th-TH')],
-      ['', ''],
-      ['หมวดรายการทางการเงิน', 'จำนวนเงิน (บาท)', 'สัดส่วนเทียบยอดขาย (%)'],
+      // === Report Header ===
+      ['รายงานสรุปกำไร-ขาดทุนและรายการทั้งหมดของสวนยาง (Farmer P&L Full Report)'],
+      ['ช่วงเวลาที่เลือก', `${dateRange.label} (${dateRange.start} ถึง ${dateRange.end})`],
+      ['แปลงสวน', selectedPlotLabel],
+      ['เจ้าของสวน / ผู้ใช้งาน', currentUser?.full_name || '-'],
+      ['วันที่ส่งออกรายงาน', new Date().toLocaleString('th-TH')],
+      [''],
+
+      // === Section 1: Financial P&L Summary ===
+      ['=== 1. สรุปงบกำไร-ขาดทุนทางการเงิน (Financial Summary) ==='],
+      ['หมวดรายการทางการเงิน', 'จำนวนเงิน (บาท)', 'สัดส่วนเทียบยอดขาย (%) / หมายเหตุ'],
       ['1. ยอดขายยางพารารวม (Total Revenue)', totalRevenue.toFixed(2), '100.00%'],
       ['2. ค่าจ้าง/ส่วนแบ่งคนกรีด (Tapper Share)', totalTapperShare.toFixed(2), `${tapperSharePercent.toFixed(2)}%`],
       ['3. รายได้สุทธิจากยาง (Gross Income)', grossIncome.toFixed(2), `${grossMargin.toFixed(2)}%`],
       ['4. ค่าใช้จ่ายดูแลสวนรวม (Plot Expenses)', totalExpenses.toFixed(2), `${expensesPercent.toFixed(2)}%`],
-      ...expenseByCategoryData.map(e => [`   - ${e.name}`, e.value.toFixed(2), totalRevenue > 0 ? `${((e.value / totalRevenue) * 100).toFixed(2)}%` : '0%']),
+      ...expenseByCategoryData.map(e => [
+        `   - ${e.name}`,
+        e.value.toFixed(2),
+        totalRevenue > 0 ? `${((e.value / totalRevenue) * 100).toFixed(2)}%` : '0.00%'
+      ]),
       ['5. กำไรสุทธิของสวน (Net Profit)', netProfit.toFixed(2), `${netMargin.toFixed(2)}%`],
-      ['6. รายได้เฉลี่ยต่อเดือน (Avg Monthly Income)', avgMonthlyGrossIncome.toFixed(2), activeMonthsCount > 0 ? `เฉลี่ยจาก ${activeMonthsCount} เดือน` : '-'],
-      ['   - กำไรสุทธิเฉลี่ยต่อเดือน (Avg Monthly Net Profit)', avgMonthlyNetProfit.toFixed(2), activeMonthsCount > 0 ? `เฉลี่ยจาก ${activeMonthsCount} เดือน` : '-'],
-      ['', ''],
-      ['สถิติผลผลิตและต้นทุน (Production & Cost Benchmark)', ''],
-      ['จำนวนรอบกรีดสะสม', `${transactions.length} รอบ`],
-      ['จำนวนรอบกรีดเฉลี่ยต่อเดือน', `${avgTapsPerMonth.toFixed(1)} รอบ/เดือน`],
-      ['น้ำหนักยางสดรวม (กก.)', totalRawWeight.toFixed(2)],
-      ['น้ำหนักเนื้อยางแห้งรวม (DRC กก.)', totalDryWeight.toFixed(2)],
-      ['%DRC เฉลี่ย', `${avgDrc.toFixed(2)}%`],
-      ['ราคาขายเฉลี่ย (บาท/กก.)', `฿${avgPricePerKg.toFixed(2)}`],
-      ['ต้นทุนดูแลสวนเฉลี่ยต่อ กก. ยาง', `฿${costPerKg.toFixed(2)} บาท/กก.`]
+      ['6. รายได้เฉลี่ยต่อเดือน (Avg Monthly Income)', avgMonthlyGrossIncome.toFixed(2), activeMonthsCount > 0 ? `เฉลี่ยจาก ${activeMonthsCount} เดือนที่มีการขาย` : '-'],
+      ['   - กำไรสุทธิเฉลี่ยต่อเดือน (Avg Monthly Net Profit)', avgMonthlyNetProfit.toFixed(2), activeMonthsCount > 0 ? `เฉลี่ยจาก ${activeMonthsCount} เดือนที่มีการขาย` : '-'],
+      [''],
+
+      // === Section 2: Yield & Cost Benchmark ===
+      ['=== 2. สถิติผลผลิตและต้นทุน (Production & Cost Benchmark) ==='],
+      ['ตัวชี้วัด', 'ค่าที่คำนวณได้', 'หน่วย / หมายเหตุ'],
+      ['จำนวนรอบกรีดสะสม', transactions.length, 'รอบ'],
+      ['จำนวนรอบกรีดเฉลี่ยต่อเดือน', avgTapsPerMonth.toFixed(1), activeMonthsCount > 0 ? `รอบ/เดือน (เฉลี่ยจาก ${activeMonthsCount} เดือน)` : 'รอบ/เดือน'],
+      ['น้ำหนักยางสดรวม', totalRawWeight.toFixed(2), 'กก.'],
+      ['น้ำหนักเนื้อยางแห้งรวม (DRC)', totalDryWeight.toFixed(2), 'กก.'],
+      ['ผลผลิตยางสดเฉลี่ยต่อรอบกรีด', avgRawWeightPerTap.toFixed(2), 'กก./รอบ'],
+      ['ผลผลิตยางแห้งเฉลี่ยต่อรอบกรีด', avgDryWeightPerTap.toFixed(2), 'กก./รอบ'],
+      ['%DRC เฉลี่ยสะสม', `${avgDrc.toFixed(2)}%`, 'คุณภาพน้ำยางพารา'],
+      ['ราคาขายเฉลี่ย', avgPricePerKg.toFixed(2), 'บาท/กก. ยางแห้ง'],
+      ['ต้นทุนดูแลสวนเฉลี่ยต่อ กก. ยาง', costPerKg.toFixed(2), 'บาท/กก. ยางสด'],
+      ['ส่วนต่างกำไรจากการผลิต', (avgPricePerKg - costPerKg).toFixed(2), 'บาท/กก.'],
+      [''],
+
+      // === Section 3: Monthly Breakdown ===
+      [`=== 3. สรุปผลประกอบการรายเดือน (Monthly Breakdown: ${monthlyRows.length} เดือน) ===`],
+      ['เดือน (YYYY-MM)', 'จำนวนรอบกรีด', 'น้ำหนักยางสด (กก.)', 'น้ำหนักยางแห้ง (กก.)', 'ยอดขายรวม (บาท)', 'ส่วนแบ่งคนกรีด (บาท)', 'รายได้สุทธิจากยาง (บาท)', 'ค่าใช้จ่ายสวน (บาท)', 'กำไรสุทธิ (บาท)'],
+      ...(monthlyRows.length === 0
+        ? [['ไม่มีข้อมูลรายเดือนในช่วงเวลาที่เลือก']]
+        : [
+            ...monthlyRows.map(m => [
+              m.month,
+              m.rounds,
+              m.rawWeight.toFixed(2),
+              m.dryWeight.toFixed(2),
+              m.revenue.toFixed(2),
+              m.tapperShare.toFixed(2),
+              m.grossIncome.toFixed(2),
+              m.expenses.toFixed(2),
+              (m.grossIncome - m.expenses).toFixed(2)
+            ]),
+            [
+              'รวมทั้งหมด',
+              transactions.length,
+              totalRawWeight.toFixed(2),
+              totalDryWeight.toFixed(2),
+              totalRevenue.toFixed(2),
+              totalTapperShare.toFixed(2),
+              grossIncome.toFixed(2),
+              totalExpenses.toFixed(2),
+              netProfit.toFixed(2)
+            ]
+          ]),
+      [''],
+
+      // === Section 4: Rubber Sales Bill History ===
+      [`=== 4. ประวัติบิลขายยางทั้งหมด (${sortedSales.length} รายการ) ===`],
+      [
+        'ลำดับ',
+        'วันที่',
+        'แปลงสวน',
+        'ร้านที่รับซื้อ',
+        'น้ำหนักยางสด (กก.)',
+        '%DRC',
+        'น้ำหนักยางแห้ง (กก.)',
+        'ราคา (บาท/กก.)',
+        'ยอดขายรวม (บาท)',
+        'สัดส่วนเจ้าของสวน (%)',
+        'ส่วนแบ่งคนกรีด (บาท)',
+        'รายได้เจ้าของสวน (บาท)',
+        'หมายเหตุ'
+      ],
+      ...(sortedSales.length === 0
+        ? [['ไม่มีข้อมูลบิลขายยางในช่วงเวลาที่เลือก']]
+        : [
+            ...sortedSales.map((t, idx) => {
+              const rawAmt = parseFloat(t.total_amount) || parseFloat(t.total_amount_thb) || 0;
+              const ownerPct = parseFloat(t.owner_share_percentage);
+              const tapperAmt = ownerPct === 100 ? 0 : (parseFloat(t.tapper_share_amount) || 0);
+              const ownerAmt = rawAmt - tapperAmt;
+              const computedOwnerPct = !Number.isNaN(ownerPct)
+                ? ownerPct.toFixed(1)
+                : (rawAmt > 0 ? ((ownerAmt / rawAmt) * 100).toFixed(1) : '100.0');
+
+              return [
+                idx + 1,
+                t.date ? String(t.date).substring(0, 10) : '-',
+                resolvePlotName(t),
+                t.buyer_name || 'ร้านรับซื้อยาง',
+                (parseFloat(t.raw_weight_kg) || 0).toFixed(2),
+                (parseFloat(t.drc_percentage) || 0).toFixed(2),
+                (parseFloat(t.dry_weight_kg) || 0).toFixed(2),
+                (parseFloat(t.price_per_kg) || 0).toFixed(2),
+                rawAmt.toFixed(2),
+                `${computedOwnerPct}%`,
+                tapperAmt.toFixed(2),
+                ownerAmt.toFixed(2),
+                t.note || ''
+              ];
+            }),
+            [
+              'รวมทั้งหมด',
+              `${sortedSales.length} บิล`,
+              '',
+              '',
+              totalRawWeight.toFixed(2),
+              `${avgDrc.toFixed(2)}% (เฉลี่ย)`,
+              totalDryWeight.toFixed(2),
+              `${avgPricePerKg.toFixed(2)} (เฉลี่ย)`,
+              totalRevenue.toFixed(2),
+              `${grossMargin.toFixed(1)}%`,
+              totalTapperShare.toFixed(2),
+              grossIncome.toFixed(2),
+              ''
+            ]
+          ]),
+      [''],
+
+      // === Section 5: Plot Expenses History ===
+      [`=== 5. รายการค่าใช้จ่ายดูแลสวนทั้งหมด (${sortedExpenses.length} รายการ) ===`],
+      ['ลำดับ', 'วันที่', 'แปลงสวน', 'หมวดหมู่', 'รายละเอียด / หมายเหตุ', 'ผู้บันทึก', 'จำนวนเงิน (บาท)'],
+      ...(sortedExpenses.length === 0
+        ? [['ไม่มีข้อมูลรายการค่าใช้จ่ายดูแลสวนในช่วงเวลาที่เลือก']]
+        : [
+            ...sortedExpenses.map((e, idx) => [
+              idx + 1,
+              e.expense_date ? String(e.expense_date).substring(0, 10) : '-',
+              resolvePlotName(e),
+              e.category || 'เบ็ดเตล็ด/อื่นๆ',
+              e.description || '-',
+              e.recorder?.full_name || currentUser?.full_name || 'ชาวสวนยาง',
+              (parseFloat(e.amount) || 0).toFixed(2)
+            ]),
+            [
+              'รวมค่าใช้จ่ายทั้งหมด',
+              `${sortedExpenses.length} รายการ`,
+              '',
+              '',
+              '',
+              '',
+              totalExpenses.toFixed(2)
+            ]
+          ])
     ];
 
-    const csvContent = '\uFEFF' + rows.map(r => r.map(c => `"${c}"`).join(',')).join('\n');
+    const csvContent = '\uFEFF' + rows.map(r => r.map(escapeCsvCell).join(',')).join('\n');
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = `งบกำไรขาดทุนสวนยาง_${dateRange.start}_${dateRange.end}.csv`;
+    const safePlotSuffix = selectedPlotObj
+      ? `_${String(selectedPlotObj.plot_name).replace(/[^\w\u0E00-\u0E7F-]/g, '')}`
+      : '';
+    link.download = `งบกำไรขาดทุนสวนยาง${safePlotSuffix}_${dateRange.start}_${dateRange.end}.csv`;
     link.click();
     URL.revokeObjectURL(url);
   };

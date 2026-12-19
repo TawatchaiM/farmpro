@@ -85,7 +85,7 @@ function ProfitLossDashboard({ currentUser }) {
 
   useEffect(() => {
     loadAllData();
-  }, [dateRange]);
+  }, [dateRange, currentUser?.id]);
 
   // Calculations
   // 1. Revenue from rubber sales
@@ -160,30 +160,234 @@ function ProfitLossDashboard({ currentUser }) {
     ];
   }, [totalRevenue, totalCogs, grossProfit, totalExpenses, netProfit]);
 
-  // Export CSV P&L
+  // Export Full CSV P&L (Summary + Variance + Purchase Bill History + Factory Sales + Shop Expenses)
   const handleExportPnL = () => {
+    const escapeCsvCell = (val) => {
+      const str = String(val ?? '').replace(/\r?\n/g, ' ').replace(/"/g, '""');
+      return `"${str}"`;
+    };
+
+    const storeName = currentUser?.store_name || currentUser?.full_name || '-';
+
+    // Sort all detail lists by date descending
+    const sortedPurchases = [...transactions].sort((a, b) => {
+      const dateCmp = String(b.date || '').localeCompare(String(a.date || ''));
+      if (dateCmp !== 0) return dateCmp;
+      return String(a.queue_number || '').localeCompare(String(b.queue_number || ''));
+    });
+
+    const sortedSales = [...sales].sort((a, b) =>
+      String(b.sale_date || '').localeCompare(String(a.sale_date || ''))
+    );
+
+    const sortedExpenses = [...expenses].sort((a, b) =>
+      String(b.expense_date || '').localeCompare(String(a.expense_date || ''))
+    );
+
+    // Purchase bill calculations & rows
+    let totalPurchaseDryWeight = 0;
+    let sumOwnerShare = 0;
+    let sumTapperShare = 0;
+
+    const purchaseRows = sortedPurchases.map((tx, idx) => {
+      const rawWeight = parseFloat(tx.raw_weight_kg) || 0;
+      const wetSample = parseFloat(tx.wet_weight_sample_g) || 0;
+      const drySample = parseFloat(tx.dry_weight_sample_g) || 0;
+      const drc = parseFloat(tx.drc_percentage) || 0;
+      const dryWeight = parseFloat(tx.dry_weight_kg) || 0;
+      const pricePerKg = parseFloat(tx.price_per_kg) || 0;
+      const totalAmt = parseFloat(tx.total_amount) || parseFloat(tx.total_amount_thb) || 0;
+      const ownerPct = tx.owner_share_percentage !== undefined && tx.owner_share_percentage !== null
+        ? parseFloat(tx.owner_share_percentage)
+        : 100;
+      const tapperAmt = ownerPct === 100 ? 0 : (parseFloat(tx.tapper_share_amount) || 0);
+      const ownerAmt = tx.owner_share_amount !== undefined && tx.owner_share_amount !== null
+        ? parseFloat(tx.owner_share_amount)
+        : (totalAmt - tapperAmt);
+
+      totalPurchaseDryWeight += dryWeight;
+      sumOwnerShare += ownerAmt;
+      sumTapperShare += tapperAmt;
+
+      const statusLabel = tx.status === 'paid'
+        ? 'ชำระเงินแล้ว'
+        : tx.status === 'ready_to_pay'
+          ? 'รอชำระเงิน'
+          : tx.status === 'waiting_drc'
+            ? 'รอตรวจ DRC'
+            : (tx.status || '-');
+
+      return [
+        idx + 1,
+        tx.date ? String(tx.date).substring(0, 10) : '-',
+        tx.queue_number || '-',
+        tx.seller_name || '-',
+        tx.phone_number || '-',
+        rawWeight.toFixed(2),
+        wetSample > 0 ? wetSample.toFixed(2) : '-',
+        drySample > 0 ? drySample.toFixed(2) : '-',
+        drc.toFixed(2),
+        dryWeight.toFixed(2),
+        pricePerKg.toFixed(2),
+        totalAmt.toFixed(2),
+        `${ownerPct.toFixed(1)}%`,
+        ownerAmt.toFixed(2),
+        tapperAmt.toFixed(2),
+        tx.tested_by_name || '-',
+        statusLabel,
+        tx.note || tx.override_reason || ''
+      ];
+    });
+
+    const avgBuyPricePerDryKg = totalPurchaseDryWeight > 0
+      ? totalCogs / totalPurchaseDryWeight
+      : 0;
+
+    const avgSalePricePerKg = totalSoldWeight > 0
+      ? totalRevenue / totalSoldWeight
+      : 0;
+
     const rows = [
-      ['รายงานสรุปกำไร-ขาดทุน (P&L Summary)', `ช่วงเวลา: ${dateRange.label}`],
-      ['วันที่พิมพ์', new Date().toLocaleString('th-TH')],
-      ['', ''],
+      // === Report Header ===
+      ['รายงานสรุปกำไร-ขาดทุนและรายการทั้งหมดของลานรับซื้อ (Buyer P&L Full Report)'],
+      ['ร้าน / ลานรับซื้อ', storeName],
+      ['ช่วงเวลาที่เลือก', `${dateRange.label} (${dateRange.start} ถึง ${dateRange.end})`],
+      ['วันที่ส่งออกรายงาน', new Date().toLocaleString('th-TH')],
+      [''],
+
+      // === Section 1: Financial P&L Summary ===
+      ['=== 1. สรุปงบกำไร-ขาดทุนทางการเงิน (Financial Summary) ==='],
       ['หมวดรายการ', 'จำนวนเงิน (บาท)', 'สัดส่วน %'],
       ['1. ยอดขายส่งโรงงาน (Total Revenue)', totalRevenue.toFixed(2), '100.00%'],
-      ['2. ต้นทุนยางพารารับซื้อ (COGS)', totalCogs.toFixed(2), totalRevenue > 0 ? `${((totalCogs / totalRevenue) * 100).toFixed(2)}%` : '0%'],
+      ['2. ต้นทุนยางพารารับซื้อ (COGS)', totalCogs.toFixed(2), totalRevenue > 0 ? `${((totalCogs / totalRevenue) * 100).toFixed(2)}%` : '0.00%'],
       ['3. กำไรขั้นต้น (Gross Profit)', grossProfit.toFixed(2), `${grossMargin.toFixed(2)}%`],
-      ['4. ค่าใช้จ่ายดำเนินงานลาน (Operating Expenses)', totalExpenses.toFixed(2), totalRevenue > 0 ? `${((totalExpenses / totalRevenue) * 100).toFixed(2)}%` : '0%'],
-      ...expenseByCategoryData.map(e => [`   - ${e.name}`, e.value.toFixed(2), totalRevenue > 0 ? `${((e.value / totalRevenue) * 100).toFixed(2)}%` : '0%']),
+      ['4. ค่าใช้จ่ายดำเนินงานลาน (Operating Expenses)', totalExpenses.toFixed(2), totalRevenue > 0 ? `${((totalExpenses / totalRevenue) * 100).toFixed(2)}%` : '0.00%'],
+      ...expenseByCategoryData.map(e => [
+        `   - ${e.name}`,
+        e.value.toFixed(2),
+        totalRevenue > 0 ? `${((e.value / totalRevenue) * 100).toFixed(2)}%` : '0.00%'
+      ]),
       ['5. กำไรสุทธิ (Net Profit)', netProfit.toFixed(2), `${netMargin.toFixed(2)}%`],
-      ['', ''],
-      ['สถิติตรวจสอบส่วนต่าง (Variance Analysis)', ''],
-      ['น้ำหนักรับซื้อรวม (กก.)', totalBuyingWeight.toFixed(2)],
-      ['น้ำหนักส่งโรงงาน (กก.)', totalSoldWeight.toFixed(2)],
-      ['ส่วนต่างน้ำหนัก (กก.)', weightVarianceKg.toFixed(2), `${weightVariancePercent.toFixed(2)}%`],
-      ['%DRC เฉลี่ยลานตรวจ', `${avgBuyingDrc.toFixed(2)}%`],
-      ['%DRC เฉลี่ยโรงงานตรวจ', `${avgFactoryDrc.toFixed(2)}%`],
-      ['ส่วนต่าง %DRC', `${drcVariance.toFixed(2)}%`]
+      [''],
+
+      // === Section 2: Variance Analysis ===
+      ['=== 2. สถิติตรวจสอบส่วนต่าง (Variance Analysis) ==='],
+      ['ตัวชี้วัด', 'ค่าที่คำนวณได้', 'หมายเหตุ / สัดส่วน'],
+      ['จำนวนบิลรับซื้อทั้งหมด', transactions.length, 'บิล'],
+      ['จำนวนเที่ยวส่งโรงงานทั้งหมด', sales.length, 'เที่ยว'],
+      ['น้ำหนักรับซื้อรวม (ลาน)', totalBuyingWeight.toFixed(2), 'กก.'],
+      ['น้ำหนักเนื้อยางแห้งรับซื้อรวม (DRC)', totalPurchaseDryWeight.toFixed(2), 'กก.'],
+      ['น้ำหนักส่งโรงงานรวม', totalSoldWeight.toFixed(2), 'กก.'],
+      ['ส่วนต่างน้ำหนัก (ส่งขาย - รับซื้อ)', weightVarianceKg.toFixed(2), `${weightVariancePercent.toFixed(2)}%`],
+      ['%DRC เฉลี่ยลานตรวจ', `${avgBuyingDrc.toFixed(2)}%`, ''],
+      ['%DRC เฉลี่ยโรงงานตรวจ', `${avgFactoryDrc.toFixed(2)}%`, ''],
+      ['ส่วนต่าง %DRC (โรงงาน - ลาน)', `${drcVariance.toFixed(2)}%`, ''],
+      [''],
+
+      // === Section 3: Purchase Bill History ===
+      [`=== 3. ประวัติบิลรับซื้อยางทั้งหมด (${sortedPurchases.length} บิล) ===`],
+      [
+        'ลำดับ',
+        'วันที่',
+        'คิว',
+        'ลูกค้า (ชาวสวน)',
+        'เบอร์โทรศัพท์',
+        'น้ำหนักยางสด (กก.)',
+        'ตัวอย่างสด (ก.)',
+        'ตัวอย่างแห้ง (ก.)',
+        'DRC (%)',
+        'น้ำหนักยางแห้ง (กก.)',
+        'ราคา (บาท/กก.)',
+        'ยอดรวมสุทธิ (บาท)',
+        'สัดส่วนเจ้าของสวน (%)',
+        'ส่วนแบ่งเจ้าของสวน (บาท)',
+        'ส่วนแบ่งคนกรีด (บาท)',
+        'ผู้ตรวจ DRC',
+        'สถานะ',
+        'หมายเหตุ'
+      ],
+      ...(purchaseRows.length === 0
+        ? [['ไม่มีข้อมูลบิลรับซื้อในช่วงเวลาที่เลือก']]
+        : [
+            ...purchaseRows,
+            [
+              'รวมทั้งหมด',
+              `${sortedPurchases.length} บิล`,
+              '',
+              '',
+              '',
+              totalBuyingWeight.toFixed(2),
+              '',
+              '',
+              `${avgBuyingDrc.toFixed(2)}% (เฉลี่ย)`,
+              totalPurchaseDryWeight.toFixed(2),
+              `${avgBuyPricePerDryKg.toFixed(2)} (เฉลี่ย)`,
+              totalCogs.toFixed(2),
+              '',
+              sumOwnerShare.toFixed(2),
+              sumTapperShare.toFixed(2),
+              '',
+              '',
+              ''
+            ]
+          ]),
+      [''],
+
+      // === Section 4: Factory Sales History ===
+      [`=== 4. ประวัติการขายส่งโรงงานทั้งหมด (${sortedSales.length} เที่ยว) ===`],
+      ['ลำดับ', 'วันที่ส่งขาย', 'โรงงานปลายทาง', 'น้ำหนักส่งขาย (กก.)', '%DRC โรงงาน', 'ราคาขาย (บาท/กก.)', 'ยอดขายรวม (บาท)', 'หมายเหตุ'],
+      ...(sortedSales.length === 0
+        ? [['ไม่มีข้อมูลการส่งขายโรงงานในช่วงเวลาที่เลือก']]
+        : [
+            ...sortedSales.map((s, idx) => [
+              idx + 1,
+              s.sale_date ? String(s.sale_date).substring(0, 10) : '-',
+              s.factory_name || '-',
+              (parseFloat(s.net_weight) || 0).toFixed(2),
+              (parseFloat(s.drc_percent) || 0).toFixed(2),
+              (parseFloat(s.price_per_kg) || 0).toFixed(2),
+              (parseFloat(s.total_amount) || 0).toFixed(2),
+              s.note || ''
+            ]),
+            [
+              'รวมทั้งหมด',
+              `${sortedSales.length} เที่ยว`,
+              '',
+              totalSoldWeight.toFixed(2),
+              `${avgFactoryDrc.toFixed(2)}% (เฉลี่ย)`,
+              `${avgSalePricePerKg.toFixed(2)} (เฉลี่ย)`,
+              totalRevenue.toFixed(2),
+              ''
+            ]
+          ]),
+      [''],
+
+      // === Section 5: Shop Operating Expenses ===
+      [`=== 5. รายการค่าใช้จ่ายดำเนินงานลานทั้งหมด (${sortedExpenses.length} รายการ) ===`],
+      ['ลำดับ', 'วันที่', 'หมวดหมู่', 'รายละเอียด / หมายเหตุ', 'ผู้บันทึก', 'จำนวนเงิน (บาท)'],
+      ...(sortedExpenses.length === 0
+        ? [['ไม่มีข้อมูลค่าใช้จ่ายดำเนินงานลานในช่วงเวลาที่เลือก']]
+        : [
+            ...sortedExpenses.map((e, idx) => [
+              idx + 1,
+              e.expense_date ? String(e.expense_date).substring(0, 10) : '-',
+              e.category || 'เบ็ดเตล็ด',
+              e.note || e.description || '-',
+              e.created_by || storeName,
+              (parseFloat(e.amount) || 0).toFixed(2)
+            ]),
+            [
+              'รวมค่าใช้จ่ายทั้งหมด',
+              `${sortedExpenses.length} รายการ`,
+              '',
+              '',
+              '',
+              totalExpenses.toFixed(2)
+            ]
+          ])
     ];
 
-    const csvContent = '\uFEFF' + rows.map(r => r.map(c => `"${c}"`).join(',')).join('\n');
+    const csvContent = '\uFEFF' + rows.map(r => r.map(escapeCsvCell).join(',')).join('\n');
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');

@@ -240,6 +240,7 @@ function FarmerProfitLoss({ currentUser, onEdit, onDelete }) {
 
   const avgMonthlyGrossIncome = activeMonthsCount > 0 ? grossIncome / activeMonthsCount : 0;
   const avgMonthlyNetProfit = activeMonthsCount > 0 ? netProfit / activeMonthsCount : 0;
+  const avgTapsPerMonth = activeMonthsCount > 0 ? transactions.length / activeMonthsCount : 0;
 
   // Productivity Analytics
   const totalRawWeight = useMemo(() => {
@@ -306,6 +307,8 @@ function FarmerProfitLoss({ currentUser, onEdit, onDelete }) {
       ['   - กำไรสุทธิเฉลี่ยต่อเดือน (Avg Monthly Net Profit)', avgMonthlyNetProfit.toFixed(2), activeMonthsCount > 0 ? `เฉลี่ยจาก ${activeMonthsCount} เดือน` : '-'],
       ['', ''],
       ['สถิติผลผลิตและต้นทุน (Production & Cost Benchmark)', ''],
+      ['จำนวนรอบกรีดสะสม', `${transactions.length} รอบ`],
+      ['จำนวนรอบกรีดเฉลี่ยต่อเดือน', `${avgTapsPerMonth.toFixed(1)} รอบ/เดือน`],
       ['น้ำหนักยางสดรวม (กก.)', totalRawWeight.toFixed(2)],
       ['น้ำหนักเนื้อยางแห้งรวม (DRC กก.)', totalDryWeight.toFixed(2)],
       ['%DRC เฉลี่ย', `${avgDrc.toFixed(2)}%`],
@@ -751,21 +754,40 @@ function FarmerProfitLoss({ currentUser, onEdit, onDelete }) {
           padding: '1.35rem',
           boxShadow: '0 4px 12px rgba(0,0,0,0.03)'
         }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '1rem' }}>
             <h4 style={{ margin: 0, fontSize: '1rem', fontWeight: 700, color: '#0f172a', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
               <Scale size={18} color="#16a34a" />
               ประสิทธิภาพผลผลิต (Yield Summary)
             </h4>
-            <span style={{
-              fontSize: '0.75rem',
-              padding: '0.2rem 0.5rem',
-              borderRadius: '6px',
-              fontWeight: 700,
-              background: '#dcfce7',
-              color: '#15803d'
-            }}>
-              {transactions.length} รอบกรีดสะสม
-            </span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap' }}>
+              <span style={{
+                fontSize: '0.75rem',
+                padding: '0.22rem 0.55rem',
+                borderRadius: '6px',
+                fontWeight: 700,
+                background: '#dcfce7',
+                color: '#15803d',
+                border: '1px solid #bbf7d0',
+                whiteSpace: 'nowrap'
+              }}>
+                {transactions.length} รอบกรีดสะสม
+              </span>
+              <span
+                title={activeMonthsCount > 0 ? `เฉลี่ยจาก ${activeMonthsCount} เดือนที่มีการขาย` : 'ยังไม่มีข้อมูลการขาย'}
+                style={{
+                  fontSize: '0.75rem',
+                  padding: '0.22rem 0.55rem',
+                  borderRadius: '6px',
+                  fontWeight: 700,
+                  background: '#e0f2fe',
+                  color: '#0369a1',
+                  border: '1px solid #bae6fd',
+                  whiteSpace: 'nowrap'
+                }}
+              >
+                เฉลี่ย {avgTapsPerMonth.toFixed(1)} รอบ/เดือน
+              </span>
+            </div>
           </div>
 
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem', marginBottom: '1rem' }}>

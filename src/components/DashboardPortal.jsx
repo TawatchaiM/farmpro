@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { db } from '../supabase';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } from 'recharts';
+import { Download } from 'lucide-react';
 import { printThermalBill } from '../utils/printBill';
 import { handleCopyLineBill } from '../utils/lineShare';
 
@@ -74,11 +75,12 @@ function DashboardPortal({ currentUser }) {
       // Prepare chart data
       const d = tx.date;
       if (!dailyData[d]) {
-        dailyData[d] = { date: d, rawWeight: 0, dryWeight: 0, amount: 0 };
+        dailyData[d] = { date: d, rawWeight: 0, dryWeight: 0, amount: 0, billCount: 0 };
       }
       dailyData[d].rawWeight += raw;
       dailyData[d].dryWeight += dry;
       dailyData[d].amount += amt;
+      dailyData[d].billCount += 1;
     });
 
     setMetrics({
@@ -108,7 +110,7 @@ function DashboardPortal({ currentUser }) {
   };
 
   const getSortedAndFilteredHistory = () => {
-    let filtered = history;
+    let filtered = [...history];
     
     if (searchQuery) {
       const query = searchQuery.toLowerCase();
@@ -146,6 +148,175 @@ function DashboardPortal({ currentUser }) {
   };
 
   const displayHistory = getSortedAndFilteredHistory();
+
+  // Export ALL purchase bill history within the selected date range to CSV
+  const handleExportPurchaseHistory = () => {
+    if (history.length === 0) {
+      alert('ไม่มีข้อมูลประวัติบิลรับซื้อในช่วงเวลาที่เลือก');
+      return;
+    }
+
+    const escapeCsvCell = (val) => {
+      const str = String(val ?? '').replace(/\r?\n/g, ' ').replace(/"/g, '""');
+      return `"${str}"`;
+    };
+
+    const sortedAll = [...history].sort((a, b) => {
+      const dateCmp = String(b.date || '').localeCompare(String(a.date || ''));
+      if (dateCmp !== 0) return dateCmp;
+      return String(a.queue_number || '').localeCompare(String(b.queue_number || ''));
+    });
+
+    const avgPricePerDryKg = metrics.totalDryWeight > 0
+      ? metrics.totalAmount / metrics.totalDryWeight
+      : 0;
+
+    let sumOwnerShare = 0;
+    let sumTapperShare = 0;
+
+    const billRows = sortedAll.map((tx, idx) => {
+      const rawWeight = parseFloat(tx.raw_weight_kg) || 0;
+      const wetSample = parseFloat(tx.wet_weight_sample_g) || 0;
+      const drySample = parseFloat(tx.dry_weight_sample_g) || 0;
+      const drc = parseFloat(tx.drc_percentage) || 0;
+      const dryWeight = parseFloat(tx.dry_weight_kg) || 0;
+      const pricePerKg = parseFloat(tx.price_per_kg) || 0;
+      const totalAmt = parseFloat(tx.total_amount) || parseFloat(tx.total_amount_thb) || 0;
+      const ownerPct = tx.owner_share_percentage !== undefined && tx.owner_share_percentage !== null
+        ? parseFloat(tx.owner_share_percentage)
+        : 100;
+      const tapperAmt = ownerPct === 100 ? 0 : (parseFloat(tx.tapper_share_amount) || 0);
+      const ownerAmt = tx.owner_share_amount !== undefined && tx.owner_share_amount !== null
+        ? parseFloat(tx.owner_share_amount)
+        : (totalAmt - tapperAmt);
+
+      sumOwnerShare += ownerAmt;
+      sumTapperShare += tapperAmt;
+
+      const statusLabel = tx.status === 'paid'
+        ? 'ชำระเงินแล้ว'
+        : tx.status === 'ready_to_pay'
+          ? 'รอชำระเงิน'
+          : tx.status === 'waiting_drc'
+            ? 'รอตรวจ DRC'
+            : (tx.status || '-');
+
+      return [
+        idx + 1,
+        tx.date ? String(tx.date).substring(0, 10) : '-',
+        tx.queue_number || '-',
+        tx.seller_name || '-',
+        tx.phone_number || '-',
+        rawWeight.toFixed(2),
+        wetSample > 0 ? wetSample.toFixed(2) : '-',
+        drySample > 0 ? drySample.toFixed(2) : '-',
+        drc.toFixed(2),
+        dryWeight.toFixed(2),
+        pricePerKg.toFixed(2),
+        totalAmt.toFixed(2),
+        `${ownerPct.toFixed(1)}%`,
+        ownerAmt.toFixed(2),
+        tapperAmt.toFixed(2),
+        tx.tested_by_name || '-',
+        statusLabel,
+        tx.note || tx.override_reason || ''
+      ];
+    });
+
+    const storeName = currentUser?.store_name || currentUser?.full_name || '-';
+
+    const rows = [
+      // === Report Header ===
+      ['รายงานสรุปและประวัติบิลรับซื้อยางพารา (Buyer Purchase History Report)'],
+      ['ร้านรับซื้อ', storeName],
+      ['ช่วงเวลาที่เลือก', `${dateRange.start} ถึง ${dateRange.end}`],
+      ['วันที่ส่งออกรายงาน', new Date().toLocaleString('th-TH')],
+      [''],
+
+      // === Section 1: Summary Metrics ===
+      ['=== 1. สรุปภาพรวมการรับซื้อ (Purchase Summary) ==='],
+      ['รายการสรุป', 'ค่าที่คำนวณได้', 'หน่วย'],
+      ['จำนวนบิลรับซื้อทั้งหมด', metrics.txCount, 'บิล'],
+      ['ยอดซื้อสุทธิรวม', metrics.totalAmount.toFixed(2), 'บาท'],
+      ['น้ำหนักยางสดรวม', metrics.totalRawWeight.toFixed(2), 'กก.'],
+      ['น้ำหนักเนื้อยางแห้ง (DRC) รวม', metrics.totalDryWeight.toFixed(2), 'กก.'],
+      ['%DRC เฉลี่ย', `${metrics.avgDrc.toFixed(2)}%`, '%'],
+      ['ราคาเฉลี่ยต่อ กก. ยางแห้ง', avgPricePerDryKg.toFixed(2), 'บาท/กก.'],
+      [''],
+
+      // === Section 2: Daily Summary ===
+      [`=== 2. สรุปปริมาณรับซื้อรายวัน (${chartData.length} วัน) ===`],
+      ['วันที่', 'จำนวนบิล', 'น้ำหนักยางสด (กก.)', 'น้ำหนักยางแห้ง (กก.)', 'ยอดซื้อสุทธิ (บาท)'],
+      ...chartData.map(d => [
+        d.date,
+        d.billCount || 0,
+        (d.rawWeight || 0).toFixed(2),
+        (d.dryWeight || 0).toFixed(2),
+        (d.amount || 0).toFixed(2)
+      ]),
+      [
+        'รวมทั้งหมด',
+        metrics.txCount,
+        metrics.totalRawWeight.toFixed(2),
+        metrics.totalDryWeight.toFixed(2),
+        metrics.totalAmount.toFixed(2)
+      ],
+      [''],
+
+      // === Section 3: Full Purchase Bill History ===
+      [`=== 3. ประวัติบิลรับซื้อทั้งหมด (${sortedAll.length} บิล) ===`],
+      [
+        'ลำดับ',
+        'วันที่',
+        'คิว',
+        'ลูกค้า (ชาวสวน)',
+        'เบอร์โทรศัพท์',
+        'น้ำหนักยางสด (กก.)',
+        'ตัวอย่างสด (ก.)',
+        'ตัวอย่างแห้ง (ก.)',
+        'DRC (%)',
+        'น้ำหนักยางแห้ง (กก.)',
+        'ราคา (บาท/กก.)',
+        'ยอดรวมสุทธิ (บาท)',
+        'สัดส่วนเจ้าของสวน (%)',
+        'ส่วนแบ่งเจ้าของสวน (บาท)',
+        'ส่วนแบ่งคนกรีด (บาท)',
+        'ผู้ตรวจ DRC',
+        'สถานะ',
+        'หมายเหตุ'
+      ],
+      ...billRows,
+      [
+        'รวมทั้งหมด',
+        `${sortedAll.length} บิล`,
+        '',
+        '',
+        '',
+        metrics.totalRawWeight.toFixed(2),
+        '',
+        '',
+        `${metrics.avgDrc.toFixed(2)}% (เฉลี่ย)`,
+        metrics.totalDryWeight.toFixed(2),
+        `${avgPricePerDryKg.toFixed(2)} (เฉลี่ย)`,
+        metrics.totalAmount.toFixed(2),
+        '',
+        sumOwnerShare.toFixed(2),
+        sumTapperShare.toFixed(2),
+        '',
+        '',
+        ''
+      ]
+    ];
+
+    const csvContent = '\uFEFF' + rows.map(r => r.map(escapeCsvCell).join(',')).join('\n');
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `ประวัติบิลรับซื้อ_${dateRange.start}_${dateRange.end}.csv`;
+    link.click();
+    URL.revokeObjectURL(url);
+  };
 
   return (
     <div className="dashboard-portal">
@@ -220,15 +391,55 @@ function DashboardPortal({ currentUser }) {
 
           {/* Data Table */}
           <div className="card" style={{ padding: '1.5rem', background: '#fff', borderRadius: '12px', boxShadow: '0 4px 6px rgba(0,0,0,0.05)' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem', flexWrap: 'wrap', gap: '1rem' }}>
-              <h3 style={{ margin: 0, color: '#1e293b' }}>📋 ประวัติบิลรับซื้อ</h3>
-              <input 
-                type="text" 
-                placeholder="🔍 ค้นหาชื่อ หรือ คิว..." 
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                style={{ padding: '0.5rem 1rem', border: '1px solid #cbd5e1', borderRadius: '8px', minWidth: '250px' }}
-              />
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem', flexWrap: 'wrap', gap: '0.75rem' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
+                <h3 style={{ margin: 0, color: '#1e293b' }}>📋 ประวัติบิลรับซื้อ</h3>
+                <span style={{
+                  fontSize: '0.78rem',
+                  fontWeight: 700,
+                  background: '#eff6ff',
+                  color: '#1d4ed8',
+                  padding: '0.2rem 0.55rem',
+                  borderRadius: '999px',
+                  border: '1px solid #bfdbfe'
+                }}>
+                  {history.length} บิล
+                </span>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
+                <input 
+                  type="text" 
+                  placeholder="🔍 ค้นหาชื่อ หรือ คิว..." 
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  style={{ padding: '0.5rem 1rem', border: '1px solid #cbd5e1', borderRadius: '8px', minWidth: '220px' }}
+                />
+                <button
+                  type="button"
+                  onClick={handleExportPurchaseHistory}
+                  disabled={history.length === 0}
+                  title={history.length > 0 ? `ส่งออกประวัติบิลรับซื้อทั้งหมด ${history.length} บิล (${dateRange.start} ถึง ${dateRange.end})` : 'ไม่มีข้อมูลในช่วงเวลาที่เลือก'}
+                  style={{
+                    background: history.length > 0 ? 'linear-gradient(135deg, #16a34a 0%, #15803d 100%)' : '#cbd5e1',
+                    color: '#fff',
+                    border: 'none',
+                    borderRadius: '8px',
+                    padding: '0.52rem 1rem',
+                    cursor: history.length > 0 ? 'pointer' : 'not-allowed',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '0.4rem',
+                    fontSize: '0.85rem',
+                    fontWeight: 700,
+                    boxShadow: history.length > 0 ? '0 2px 8px rgba(22, 163, 74, 0.25)' : 'none',
+                    whiteSpace: 'nowrap',
+                    transition: 'all 0.15s ease'
+                  }}
+                >
+                  <Download size={15} />
+                  <span>Export ประวัติบิลรับซื้อ</span>
+                </button>
+              </div>
             </div>
             
             <div style={{ overflowX: 'auto' }}>

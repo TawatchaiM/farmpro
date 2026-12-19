@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Leaf, Lock, Phone, Eye, EyeOff, LogIn, Mail, Key, PhoneCall, ChevronLeft } from 'lucide-react';
 import { db, sanitizeProfile } from '../supabase';
 
@@ -8,6 +8,9 @@ function LoginForm({ onLoginSuccess, onSwitchToRegister, onGoHome }) {
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+
+  const identifierInputRef = useRef(null);
+  const passwordInputRef = useRef(null);
 
   // PDPA States
   const [showPdpaModal, setShowPdpaModal] = useState(false);
@@ -35,8 +38,19 @@ function LoginForm({ onLoginSuccess, onSwitchToRegister, onGoHome }) {
   }, [isForgotPassword, recoveryStep]);
 
   const handleSubmit = async (e) => {
-    e.preventDefault();
-    if (!identifier.trim() || !password) {
+    if (e) {
+      e.preventDefault();
+      // Prevent programmatic/synthetic auto-submit from mobile password managers or autofill scripts
+      if (e.nativeEvent && e.nativeEvent.isTrusted === false) {
+        return;
+      }
+    }
+    if (loading) return;
+
+    const finalIdentifier = (identifier || identifierInputRef.current?.value || '').trim();
+    const finalPassword = password || passwordInputRef.current?.value || '';
+
+    if (!finalIdentifier || !finalPassword) {
       setErrorMsg('กรุณากรอกเบอร์โทรศัพท์ และรหัสผ่าน');
       return;
     }
@@ -45,7 +59,7 @@ function LoginForm({ onLoginSuccess, onSwitchToRegister, onGoHome }) {
     setErrorMsg('');
 
     try {
-      const res = await db.signIn({ identifier, password });
+      const res = await db.signIn({ identifier: finalIdentifier, password: finalPassword });
       if (res.success) {
         if (onLoginSuccess) {
           onLoginSuccess(res.session, res.profile);
@@ -363,7 +377,7 @@ function LoginForm({ onLoginSuccess, onSwitchToRegister, onGoHome }) {
           </div>
         ) : (
           /* ---- Login Form ---- */
-          <form onSubmit={handleSubmit}>
+          <form onSubmit={(e) => e.preventDefault()} noValidate>
             {/* Phone */}
             <div style={{ marginBottom: '1.25rem' }}>
               <label style={{ color: '#cbd5e1', marginBottom: '0.5rem', display: 'block', fontSize: '1rem', fontWeight: '600' }}>
@@ -371,9 +385,19 @@ function LoginForm({ onLoginSuccess, onSwitchToRegister, onGoHome }) {
               </label>
               <div style={{ position: 'relative' }}>
                 <input
+                  ref={identifierInputRef}
                   type="text"
+                  name="username"
+                  autoComplete="username"
+                  enterKeyHint="next"
                   value={identifier}
                   onChange={(e) => setIdentifier(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      passwordInputRef.current?.focus();
+                    }
+                  }}
                   placeholder="ตัวอย่าง: 0812345678 หรืออีเมล"
                   required
                   className="login-input"
@@ -390,9 +414,19 @@ function LoginForm({ onLoginSuccess, onSwitchToRegister, onGoHome }) {
               </label>
               <div style={{ position: 'relative' }}>
                 <input
+                  ref={passwordInputRef}
                   type={showPassword ? 'text' : 'password'}
+                  name="password"
+                  autoComplete="current-password"
+                  enterKeyHint="done"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      e.currentTarget.blur();
+                    }
+                  }}
                   placeholder="กรอกรหัสผ่านของคุณ"
                   required
                   className="login-input"
@@ -413,9 +447,10 @@ function LoginForm({ onLoginSuccess, onSwitchToRegister, onGoHome }) {
               </div>
             </div>
 
-            {/* Submit */}
+            {/* Submit (type="button" to prevent mobile autofill / keyboard Done from auto-submitting) */}
             <button
-              type="submit"
+              type="button"
+              onClick={handleSubmit}
               disabled={loading}
               className="login-btn-primary"
               style={{ marginBottom: '1.25rem' }}

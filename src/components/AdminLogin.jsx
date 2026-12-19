@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { supabase, db, sanitizeProfile } from '../supabase';
 import { Eye, EyeOff, Lock } from 'lucide-react';
 
@@ -15,6 +15,9 @@ export const AdminLogin = ({ onLoginSuccess }) => {
   const [showPassword, setShowPassword] = useState(false);
   const [showNewPassword, setShowNewPassword] = useState(false);
 
+  const emailInputRef = useRef(null);
+  const passwordInputRef = useRef(null);
+
   useEffect(() => {
     // If we land on /admin/reset-password, check if session exists (Supabase auto-logs in via URL hash)
     if (isUpdatePasswordMode) {
@@ -27,14 +30,29 @@ export const AdminLogin = ({ onLoginSuccess }) => {
   }, [isUpdatePasswordMode]);
 
   const handleAdminLogin = async (e) => {
-    e.preventDefault();
+    if (e) {
+      e.preventDefault();
+      if (e.nativeEvent && e.nativeEvent.isTrusted === false) {
+        return;
+      }
+    }
+    if (loading) return;
+
+    const finalEmail = (email || emailInputRef.current?.value || '').trim();
+    const finalPassword = password || passwordInputRef.current?.value || '';
+
+    if (!finalEmail || !finalPassword) {
+      setMessage({ type: 'error', text: 'กรุณากรอกอีเมลและรหัสผ่านผู้ดูแลระบบ' });
+      return;
+    }
+
     setLoading(true);
     setMessage(null);
 
     try {
       const { data, error } = await supabase.auth.signInWithPassword({
-        email,
-        password,
+        email: finalEmail,
+        password: finalPassword,
       });
 
       if (error) throw error;
@@ -201,13 +219,23 @@ export const AdminLogin = ({ onLoginSuccess }) => {
     }
 
     return (
-      <form onSubmit={handleAdminLogin} style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
+      <form onSubmit={(e) => e.preventDefault()} noValidate style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
         <div>
           <label style={{ display: 'block', color: '#94a3b8', fontSize: '1rem', marginBottom: '0.5rem', fontWeight: '600' }}>อีเมลผู้ดูแลระบบ</label>
           <input
+            ref={emailInputRef}
             type="email"
+            name="username"
+            autoComplete="username"
+            enterKeyHint="next"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                passwordInputRef.current?.focus();
+              }
+            }}
             placeholder="admin@farmpro.com"
             required
             className="login-input admin-login-input"
@@ -226,9 +254,19 @@ export const AdminLogin = ({ onLoginSuccess }) => {
           </div>
           <div style={{ position: 'relative' }}>
             <input
+              ref={passwordInputRef}
               type={showPassword ? 'text' : 'password'}
+              name="password"
+              autoComplete="current-password"
+              enterKeyHint="done"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  e.currentTarget.blur();
+                }
+              }}
               placeholder="••••••••"
               required
               className="login-input admin-login-input"
@@ -244,7 +282,8 @@ export const AdminLogin = ({ onLoginSuccess }) => {
           </div>
         </div>
         <button
-          type="submit"
+          type="button"
+          onClick={handleAdminLogin}
           disabled={loading}
           className="login-btn-primary"
           style={{ marginTop: '0.5rem' }}

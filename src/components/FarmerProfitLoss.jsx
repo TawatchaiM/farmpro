@@ -228,6 +228,19 @@ function FarmerProfitLoss({ currentUser, onEdit, onDelete }) {
   const netProfit = grossIncome - totalExpenses;
   const netMargin = totalRevenue > 0 ? (netProfit / totalRevenue) * 100 : 0;
 
+  // Monthly Average Income (based on distinct months with recorded sales in the selected period)
+  const activeMonthsCount = useMemo(() => {
+    const monthSet = new Set(
+      transactions
+        .map(t => (t.date ? String(t.date).substring(0, 7) : ''))
+        .filter(m => /^\d{4}-\d{2}$/.test(m))
+    );
+    return monthSet.size;
+  }, [transactions]);
+
+  const avgMonthlyGrossIncome = activeMonthsCount > 0 ? grossIncome / activeMonthsCount : 0;
+  const avgMonthlyNetProfit = activeMonthsCount > 0 ? netProfit / activeMonthsCount : 0;
+
   // Productivity Analytics
   const totalRawWeight = useMemo(() => {
     return transactions.reduce((sum, t) => sum + (parseFloat(t.raw_weight_kg) || 0), 0);
@@ -289,6 +302,8 @@ function FarmerProfitLoss({ currentUser, onEdit, onDelete }) {
       ['4. ค่าใช้จ่ายดูแลสวนรวม (Plot Expenses)', totalExpenses.toFixed(2), `${expensesPercent.toFixed(2)}%`],
       ...expenseByCategoryData.map(e => [`   - ${e.name}`, e.value.toFixed(2), totalRevenue > 0 ? `${((e.value / totalRevenue) * 100).toFixed(2)}%` : '0%']),
       ['5. กำไรสุทธิของสวน (Net Profit)', netProfit.toFixed(2), `${netMargin.toFixed(2)}%`],
+      ['6. รายได้เฉลี่ยต่อเดือน (Avg Monthly Income)', avgMonthlyGrossIncome.toFixed(2), activeMonthsCount > 0 ? `เฉลี่ยจาก ${activeMonthsCount} เดือน` : '-'],
+      ['   - กำไรสุทธิเฉลี่ยต่อเดือน (Avg Monthly Net Profit)', avgMonthlyNetProfit.toFixed(2), activeMonthsCount > 0 ? `เฉลี่ยจาก ${activeMonthsCount} เดือน` : '-'],
       ['', ''],
       ['สถิติผลผลิตและต้นทุน (Production & Cost Benchmark)', ''],
       ['น้ำหนักยางสดรวม (กก.)', totalRawWeight.toFixed(2)],
@@ -510,32 +525,35 @@ function FarmerProfitLoss({ currentUser, onEdit, onDelete }) {
         </div>
       </div>
 
-      {/* 4. 5 KPI Summary Cards (Clean Single 5-Column Row on Desktop) */}
+      {/* 4. 6 KPI Summary Cards (Balanced 3x2 Grid on Desktop, 2x3 on Tablet, 1x6 on Mobile) */}
       <div style={{
         display: 'grid',
-        gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))',
-        gap: '0.85rem',
+        gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 300px), 1fr))',
+        gap: '1rem',
         marginBottom: '1.5rem'
       }}>
         {/* 1. Total Revenue */}
         <div style={{
           background: '#fff',
           borderRadius: '14px',
-          padding: '1.15rem 1.25rem',
+          padding: '1.2rem 1.3rem',
           border: '1px solid #e2e8f0',
           boxShadow: '0 2px 8px rgba(0,0,0,0.04)',
+          display: 'flex',
+          flexDirection: 'column',
+          justifyContent: 'space-between',
           position: 'relative'
         }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <span style={{ fontSize: '0.82rem', color: '#64748b', fontWeight: 600 }}>1. ยอดขายยางรวม</span>
-            <span style={{ background: '#dcfce7', color: '#16a34a', padding: '0.2rem 0.45rem', borderRadius: '6px', fontSize: '0.72rem', fontWeight: 700 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem' }}>
+            <span style={{ fontSize: '0.85rem', color: '#64748b', fontWeight: 600 }}>1. ยอดขายยางรวม</span>
+            <span style={{ background: '#dcfce7', color: '#16a34a', padding: '0.2rem 0.55rem', borderRadius: '6px', fontSize: '0.73rem', fontWeight: 700, whiteSpace: 'nowrap', flexShrink: 0 }}>
               Revenue
             </span>
           </div>
-          <div style={{ fontSize: '1.55rem', fontWeight: 800, color: '#15803d', marginTop: '0.4rem', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-            ฿{totalRevenue.toLocaleString('th-TH', { minimumFractionDigits: 2 })}
+          <div style={{ fontSize: '1.6rem', fontWeight: 800, color: '#15803d', marginTop: '0.45rem', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', fontVariantNumeric: 'tabular-nums' }}>
+            ฿{totalRevenue.toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
           </div>
-          <div style={{ fontSize: '0.78rem', color: '#64748b', marginTop: '0.25rem' }}>
+          <div style={{ fontSize: '0.78rem', color: '#64748b', marginTop: '0.3rem' }}>
             จาก {transactions.length} บิลขายยาง
           </div>
         </div>
@@ -544,20 +562,23 @@ function FarmerProfitLoss({ currentUser, onEdit, onDelete }) {
         <div style={{
           background: '#fff',
           borderRadius: '14px',
-          padding: '1.15rem 1.25rem',
+          padding: '1.2rem 1.3rem',
           border: '1px solid #e2e8f0',
-          boxShadow: '0 2px 8px rgba(0,0,0,0.04)'
+          boxShadow: '0 2px 8px rgba(0,0,0,0.04)',
+          display: 'flex',
+          flexDirection: 'column',
+          justifyContent: 'space-between'
         }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <span style={{ fontSize: '0.82rem', color: '#64748b', fontWeight: 600 }}>2. ส่วนแบ่งคนกรีด</span>
-            <span style={{ background: '#ffedd5', color: '#ea580c', padding: '0.2rem 0.45rem', borderRadius: '6px', fontSize: '0.72rem', fontWeight: 700 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem' }}>
+            <span style={{ fontSize: '0.85rem', color: '#64748b', fontWeight: 600 }}>2. ส่วนแบ่งคนกรีด</span>
+            <span style={{ background: '#ffedd5', color: '#ea580c', padding: '0.2rem 0.55rem', borderRadius: '6px', fontSize: '0.73rem', fontWeight: 700, whiteSpace: 'nowrap', flexShrink: 0 }}>
               {tapperSharePercent.toFixed(1)}% Share
             </span>
           </div>
-          <div style={{ fontSize: '1.55rem', fontWeight: 800, color: '#ea580c', marginTop: '0.4rem', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-            ฿{totalTapperShare.toLocaleString('th-TH', { minimumFractionDigits: 2 })}
+          <div style={{ fontSize: '1.6rem', fontWeight: 800, color: '#ea580c', marginTop: '0.45rem', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', fontVariantNumeric: 'tabular-nums' }}>
+            ฿{totalTapperShare.toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
           </div>
-          <div style={{ fontSize: '0.78rem', color: '#64748b', marginTop: '0.25rem' }}>
+          <div style={{ fontSize: '0.78rem', color: '#64748b', marginTop: '0.3rem' }}>
             ค่าจ้างคนกรีดสะสม
           </div>
         </div>
@@ -566,27 +587,32 @@ function FarmerProfitLoss({ currentUser, onEdit, onDelete }) {
         <div style={{
           background: '#fff',
           borderRadius: '14px',
-          padding: '1.15rem 1.25rem',
+          padding: '1.2rem 1.3rem',
           border: '1px solid #e2e8f0',
-          boxShadow: '0 2px 8px rgba(0,0,0,0.04)'
+          boxShadow: '0 2px 8px rgba(0,0,0,0.04)',
+          display: 'flex',
+          flexDirection: 'column',
+          justifyContent: 'space-between'
         }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <span style={{ fontSize: '0.82rem', color: '#64748b', fontWeight: 600 }}>3. รายได้สุทธิจากยาง</span>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem' }}>
+            <span style={{ fontSize: '0.85rem', color: '#64748b', fontWeight: 600 }}>3. รายได้สุทธิจากยาง</span>
             <span style={{
               background: '#e0f2fe',
               color: '#0369a1',
-              padding: '0.2rem 0.45rem',
+              padding: '0.2rem 0.55rem',
               borderRadius: '6px',
-              fontSize: '0.72rem',
-              fontWeight: 700
+              fontSize: '0.73rem',
+              fontWeight: 700,
+              whiteSpace: 'nowrap',
+              flexShrink: 0
             }}>
               {grossMargin.toFixed(1)}% Margin
             </span>
           </div>
-          <div style={{ fontSize: '1.55rem', fontWeight: 800, color: '#0284c7', marginTop: '0.4rem', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-            ฿{grossIncome.toLocaleString('th-TH', { minimumFractionDigits: 2 })}
+          <div style={{ fontSize: '1.6rem', fontWeight: 800, color: '#0284c7', marginTop: '0.45rem', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', fontVariantNumeric: 'tabular-nums' }}>
+            ฿{grossIncome.toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
           </div>
-          <div style={{ fontSize: '0.78rem', color: '#64748b', marginTop: '0.25rem' }}>
+          <div style={{ fontSize: '0.78rem', color: '#64748b', marginTop: '0.3rem' }}>
             ยอดขาย - ส่วนแบ่งคนกรีด
           </div>
         </div>
@@ -595,43 +621,51 @@ function FarmerProfitLoss({ currentUser, onEdit, onDelete }) {
         <div style={{
           background: '#fff',
           borderRadius: '14px',
-          padding: '1.15rem 1.25rem',
+          padding: '1.2rem 1.3rem',
           border: '1px solid #e2e8f0',
-          boxShadow: '0 2px 8px rgba(0,0,0,0.04)'
+          boxShadow: '0 2px 8px rgba(0,0,0,0.04)',
+          display: 'flex',
+          flexDirection: 'column',
+          justifyContent: 'space-between'
         }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <span style={{ fontSize: '0.82rem', color: '#64748b', fontWeight: 600 }}>4. ค่าใช้จ่ายดูแลสวน</span>
-            <span style={{ background: '#fee2e2', color: '#dc2626', padding: '0.2rem 0.45rem', borderRadius: '6px', fontSize: '0.72rem', fontWeight: 700 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem' }}>
+            <span style={{ fontSize: '0.85rem', color: '#64748b', fontWeight: 600 }}>4. ค่าใช้จ่ายดูแลสวน</span>
+            <span style={{ background: '#fee2e2', color: '#dc2626', padding: '0.2rem 0.55rem', borderRadius: '6px', fontSize: '0.73rem', fontWeight: 700, whiteSpace: 'nowrap', flexShrink: 0 }}>
               Expenses
             </span>
           </div>
-          <div style={{ fontSize: '1.55rem', fontWeight: 800, color: '#dc2626', marginTop: '0.4rem', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-            ฿{totalExpenses.toLocaleString('th-TH', { minimumFractionDigits: 2 })}
+          <div style={{ fontSize: '1.6rem', fontWeight: 800, color: '#dc2626', marginTop: '0.45rem', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', fontVariantNumeric: 'tabular-nums' }}>
+            ฿{totalExpenses.toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
           </div>
-          <div style={{ fontSize: '0.78rem', color: '#64748b', marginTop: '0.25rem' }}>
+          <div style={{ fontSize: '0.78rem', color: '#64748b', marginTop: '0.3rem' }}>
             รวม {expenses.length} รายการค่าใช้จ่าย
           </div>
         </div>
 
-        {/* 5. Net Profit (Aligned in Same Row) */}
+        {/* 5. Net Profit */}
         <div style={{
           background: netProfit >= 0 ? 'linear-gradient(135deg, #f0fdf4 0%, #dcfce7 100%)' : 'linear-gradient(135deg, #fef2f2 0%, #fee2e2 100%)',
           borderRadius: '14px',
-          padding: '1.15rem 1.25rem',
+          padding: '1.2rem 1.3rem',
           border: netProfit >= 0 ? '2px solid #86efac' : '2px solid #fca5a5',
-          boxShadow: '0 4px 12px rgba(0,0,0,0.06)'
+          boxShadow: '0 4px 12px rgba(0,0,0,0.06)',
+          display: 'flex',
+          flexDirection: 'column',
+          justifyContent: 'space-between'
         }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <span style={{ fontSize: '0.82rem', color: netProfit >= 0 ? '#166534' : '#991b1b', fontWeight: 700 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem' }}>
+            <span style={{ fontSize: '0.85rem', color: netProfit >= 0 ? '#166534' : '#991b1b', fontWeight: 700 }}>
               5. กำไรสุทธิของสวน
             </span>
             <span style={{
               background: netProfit >= 0 ? '#16a34a' : '#dc2626',
               color: '#fff',
-              padding: '0.2rem 0.5rem',
+              padding: '0.2rem 0.55rem',
               borderRadius: '6px',
-              fontSize: '0.72rem',
-              fontWeight: 800
+              fontSize: '0.73rem',
+              fontWeight: 800,
+              whiteSpace: 'nowrap',
+              flexShrink: 0
             }}>
               {netMargin.toFixed(1)}% Net
             </span>
@@ -640,15 +674,64 @@ function FarmerProfitLoss({ currentUser, onEdit, onDelete }) {
             fontSize: '1.65rem',
             fontWeight: 900,
             color: netProfit >= 0 ? '#14532d' : '#b91c1c',
-            marginTop: '0.4rem',
+            marginTop: '0.45rem',
             whiteSpace: 'nowrap',
             overflow: 'hidden',
-            textOverflow: 'ellipsis'
+            textOverflow: 'ellipsis',
+            fontVariantNumeric: 'tabular-nums'
           }}>
-            ฿{netProfit.toLocaleString('th-TH', { minimumFractionDigits: 2 })}
+            ฿{netProfit.toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
           </div>
-          <div style={{ fontSize: '0.78rem', color: netProfit >= 0 ? '#166534' : '#991b1b', marginTop: '0.25rem' }}>
+          <div style={{ fontSize: '0.78rem', color: netProfit >= 0 ? '#166534' : '#991b1b', marginTop: '0.3rem' }}>
             รายได้สุทธิ - ค่าใช้จ่ายดูแลสวน
+          </div>
+        </div>
+
+        {/* 6. Average Monthly Income */}
+        <div style={{
+          background: 'linear-gradient(135deg, #f5f3ff 0%, #ede9fe 100%)',
+          borderRadius: '14px',
+          padding: '1.2rem 1.3rem',
+          border: '1.5px solid #c4b5fd',
+          boxShadow: '0 4px 12px rgba(124, 58, 237, 0.08)',
+          display: 'flex',
+          flexDirection: 'column',
+          justifyContent: 'space-between'
+        }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem' }}>
+            <span style={{ fontSize: '0.85rem', color: '#5b21b6', fontWeight: 700 }}>
+              6. รายได้เฉลี่ยต่อเดือน
+            </span>
+            <span style={{
+              background: '#7c3aed',
+              color: '#fff',
+              padding: '0.2rem 0.55rem',
+              borderRadius: '6px',
+              fontSize: '0.73rem',
+              fontWeight: 700,
+              whiteSpace: 'nowrap',
+              flexShrink: 0
+            }}>
+              {activeMonthsCount > 0 ? `${activeMonthsCount} เดือน` : 'Avg / เดือน'}
+            </span>
+          </div>
+          <div style={{
+            fontSize: '1.65rem',
+            fontWeight: 900,
+            color: '#4c1d95',
+            marginTop: '0.45rem',
+            whiteSpace: 'nowrap',
+            overflow: 'hidden',
+            textOverflow: 'ellipsis',
+            fontVariantNumeric: 'tabular-nums'
+          }}>
+            ฿{avgMonthlyGrossIncome.toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+            <span style={{ fontSize: '0.85rem', fontWeight: 600, color: '#6d28d9', marginLeft: '0.2rem' }}>/เดือน</span>
+          </div>
+          <div style={{ fontSize: '0.78rem', color: '#5b21b6', marginTop: '0.3rem' }}>
+            {activeMonthsCount > 0
+              ? `กำไรสุทธิเฉลี่ย ฿${avgMonthlyNetProfit.toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}/เดือน`
+              : 'ยังไม่มีข้อมูลการขายในช่วงเวลานี้'}
           </div>
         </div>
       </div>
